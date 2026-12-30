@@ -28,14 +28,15 @@ MODULE_PARM_DESC(resume, "Unlock the cards again after resume from suspend, whic
  * the stock driver's GSP boot and timestamps T_gsp/WPR1 lock (userspace
  * race defaults in nv-uefi-unlocker diag-unlock.py: drop T_gsp+335ms,
  * restore lock+1ms; measured boot-path T_gsp->lock is ~370ms, so the
- * +335ms drop keeps ~35ms margin). Mode 1 is logonly (BAR0 reads only).
- * Mode 2 additionally arms GPC0 OVR after preflight, drops it at
- * T_gsp+335ms for SEC2, and restores it at lock+1ms. Boot path only;
- * resume does not spawn it.
+ * +335ms drop keeps ~35ms margin). Default is race mode (2) so testers
+ * need no cmdline change; pass ovr_watch=0 to disable or =1 for logonly.
+ * Mode 1 is logonly (BAR0 reads only). Mode 2 additionally arms GPC0 OVR
+ * after preflight, drops it at T_gsp+335ms for SEC2, and restores it at
+ * lock+1ms. Boot path only; resume does not spawn it.
  */
-static int ovr_watch;
+static int ovr_watch = 2;
 module_param(ovr_watch, int, 0444);
-MODULE_PARM_DESC(ovr_watch, "AD102 OVR race prototype: 1=logonly WPR watcher, 2=race (default: 0=off)");
+MODULE_PARM_DESC(ovr_watch, "AD102 OVR race prototype: 1=logonly WPR watcher, 2=race (default: 2=race)");
 
 #define GU_OVR_WATCH_DEVICE 0x2684 /* AD102 (RTX 4090), prototype scope */
 #define GU_WPR_READ_OFFSET 0x001fa814u
