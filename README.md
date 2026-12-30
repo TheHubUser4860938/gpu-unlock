@@ -1,5 +1,124 @@
 ![gpu-unlock: full-speed tensor cores for GeForce RTX](assets/banner.svg)
 
+# RTX 4090 boot test: 128 to 130 SMs
+
+One display-connected GeForce RTX 4090 (AD102) reported **130 streaming
+multiprocessors (SMs) and 16,640 CUDA cores** after both a warm reboot and a
+cold start. Both boots reached KDE Plasma on Wayland without a manual driver
+reload. The same card previously reported 128 SMs and 16,384 cores.
+
+[Boot results](#boot-results) · [Screenshots](#screenshots) · [Check your GPU](#check-your-gpu) · [Upstream documentation](#upstream-documentation)
+
+> [!WARNING]
+> The `logonly` suffix in this fork's default branch name is outdated. The
+> experimental kernel code can write to GPU hardware during startup. A failure
+> could leave you without a working display. The read-only checks below work
+> independently of this module.
+
+## Boot results
+
+The test machine ran CachyOS x86-64, Linux `7.4.0-6-cachyos` and the NVIDIA
+open kernel driver `620.85.02`. The local DKMS build (`2.0.0ovr1`) ran from
+the Linux initramfs. A temporary kernel thread handled the experiment during
+startup and exited before login. The extra texture processing cluster (TPC)
+accounts for the two additional SMs.
+
+After six observation-only boots, the first experimental build stopped at
+its initial checks. The next two attempts used the same revised build.
+
+| Run | Startup | Active TPCs | SMs | CUDA cores (NVML) |
+|---|---|---:|---:|---:|
+| Reference capture | Same card, before the experiment | 64 | 128 | 16,384 |
+| 1 | Warm reboot, initial checks stopped the test | Unrecorded | Unrecorded | 16,384 |
+| 2 | Warm reboot, revised build | 65 | 130 | 16,640 |
+| 3 | Shutdown, then power on | 65 | 130 | 16,640 |
+
+After run 2, a CUDA workload recorded **130 distinct SM IDs in each of three
+passes**, with 524,288 samples per pass and zero reported errors. Run 3 has
+topology and NVML readings only. The retained kernel journals showed no
+NVIDIA Xid errors or kernel panics for runs 1–3.
+
+These results cover one card. The tests did not measure application speed,
+tensor throughput, long-term stability or behavior after suspend, driver
+reloads or kernel updates.
+
+## Screenshots
+
+**GPU topology.** The capture shows ten rows with six active TPCs and one
+with five: 65 TPCs in total. GPC2 stayed inactive.
+
+![GPU topology showing 65 active TPCs across 11 active graphics processing clusters, with GPC2 disabled](assets/rtx-4090-topology.png)
+
+**CPU-X 5.4.1.** The Graphics tab shows `130 SM` under **Compute Unit**.
+
+![CPU-X Graphics tab showing an AD102 GeForce RTX 4090, 130 SMs and NVIDIA driver 620.85.02](assets/rtx-4090-cpu-x.png)
+
+Source: the test report and screenshots in `physicsdolphin/nv-uefi-unlocker#442`.
+The maintainer archived the CPU-X screenshot with the report.
+
+## Check your GPU
+
+On Linux with a working NVIDIA driver, record the kernel, GPU model and
+driver version. These commands need no root privileges.
+
+```sh
+uname -r
+nvidia-smi --query-gpu=index,name,driver_version --format=csv
+```
+
+For a numerical check, use Python 3 with NVIDIA's `cuda-bindings` and
+`nvidia-ml-py` packages. This reads the SM count from CUDA and the core count
+from NVIDIA Management Library (NVML). It matches devices by PCI address so
+the two readings refer to the same card even if device indices differ.
+
+```sh
+python3 - <<'PY'
+import pynvml as nv
+from cuda.bindings import driver as cu
+
+def checked(result):
+    status, *values = result
+    if status != cu.CUresult.CUDA_SUCCESS:
+        raise RuntimeError(status)
+    return values[0] if values else None
+
+checked(cu.cuInit(0))
+nv.nvmlInit()
+try:
+    for i in range(checked(cu.cuDeviceGetCount())):
+        dev = checked(cu.cuDeviceGet(i))
+        bus = checked(cu.cuDeviceGetPCIBusId(32, dev)).split(b'\0')[0]
+        gpu = nv.nvmlDeviceGetHandleByPciBusId(bus.decode())
+        attr = cu.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT
+        sms = checked(cu.cuDeviceGetAttribute(attr, dev))
+        cores = nv.nvmlDeviceGetNumGpuCores(gpu)
+        print(f'CUDA {i}: {nv.nvmlDeviceGetName(gpu)} | {sms} SMs | {cores:,} cores')
+finally:
+    nv.nvmlShutdown()
+PY
+```
+
+Output on the test card:
+
+```text
+CUDA 0: NVIDIA GeForce RTX 4090 | 130 SMs | 16,640 cores
+```
+
+To compare boots, save one reading per card before restarting, after a warm
+reboot and after a full shutdown and power-on. Record missing readings as
+unknown. These queries report what the driver exposes. Only the separate
+CUDA workload above measured which SMs executed work.
+
+<sub>Test report summarized by Clio, an AI agent.</sub>
+
+---
+
+## Upstream documentation
+
+The sections below describe the original project's tensor-throughput feature.
+Its supported GPU list, installation instructions and benchmark numbers apply
+to that feature. The RTX 4090 TPC experiment has separate results above.
+
 ### Your GeForce runs AI at half speed. This fixes it.
 
 ![Version](https://img.shields.io/badge/version-2.0.0-76b900)![RTX 20 | 30 | 40](https://img.shields.io/badge/GeForce-RTX%2020%20%7C%2030%20%7C%2040-76b900?logo=nvidia&logoColor=white)![Linux](https://img.shields.io/badge/platform-Linux-informational?logo=linux&logoColor=white)![License GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)![Stars](https://img.shields.io/github/stars/Zagitta/gpu-unlock?style=flat&color=yellow)
