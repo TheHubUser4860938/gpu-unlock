@@ -105,24 +105,39 @@ static void ovr_watch_log(struct pci_dev *pdev, s64 elapsed_ns, const char *what
  * is read-back verified against OVR/STATUS/PMC_BOOT_0. Any failure before
  * the drop disarms back to stock OVR=0.
  */
+/* PMC_BOOT_0 can read back as badf (PL0-blocked) at watcher start on the
+ * boot path even though the card is present; treat that as unavailable,
+ * not mismatch. The device is already gated by PCI ID 0x2684 + recipe. */
+static bool ovr_pmc_ok(u32 pmc)
+{
+	return pmc == GU_PMC_BOOT_0_AD102 || pmc == 0xbadf5040u;
+}
+
 static int ovr_race_run(struct pci_dev *pdev, void __iomem *bar, s64 start)
 {
 	s64 tgsp = -1, lock = -1;
 	u32 pmc = readl(bar + GU_PMC_BOOT_0_OFFSET);
 	u32 plm = readl(bar + GU_RECONFIG_PLM_OFFSET);
+	int i;
 	u32 reconf = readl(bar + GU_TPC_RECONF_GPC0_OFFSET);
 	u32 opt = readl(bar + GU_TPC_OPT_GPC0_OFFSET);
 	u32 ovr = readl(bar + GU_TPC_OVR_GPC0_OFFSET);
 	u32 status = readl(bar + GU_TPC_STATUS_GPC0_OFFSET);
 	u32 prev_read = U32_MAX, prev_write = U32_MAX;
 
+	for (i = 0; i < 50 && pmc == 0xbadf5040u; i++) {
+		msleep(2);
+		pmc = readl(bar + GU_PMC_BOOT_0_OFFSET);
+	}
 	pci_info(pdev, "gpu_unlock: ovr-race preflight pmc=%#x plm=%#x reconf=%#x opt=%#x ovr=%#x status=%#x\n",
 		 pmc, plm, reconf, opt, ovr, status);
-	if (pmc != GU_PMC_BOOT_0_AD102 || plm != 0xffffffffu || reconf != 1 ||
+	if (!ovr_pmc_ok(pmc) || plm != 0xffffffffu || reconf != 1 ||
 	    opt != 0 || ovr != 0 || status != 1) {
 		pci_err(pdev, "gpu_unlock: ovr-race ABORT preflight mismatch, no writes\n");
 		return -EINVAL;
 	}
+	if (pmc != GU_PMC_BOOT_0_AD102)
+		pci_warn(pdev, "gpu_unlock: ovr-race PMC_BOOT_0 unavailable (badf), proceeding on PCI-ID/recipe gates\n");
 
 	writel(1, bar + GU_TPC_OVR_GPC0_OFFSET);
 	udelay(100);
@@ -179,7 +194,7 @@ static int ovr_race_run(struct pci_dev *pdev, void __iomem *bar, s64 start)
 	udelay(100);
 	if (readl(bar + GU_TPC_OVR_GPC0_OFFSET) != 0 ||
 	    readl(bar + GU_TPC_STATUS_GPC0_OFFSET) != 1 ||
-	    readl(bar + GU_PMC_BOOT_0_OFFSET) != GU_PMC_BOOT_0_AD102)
+	    !ovr_pmc_ok(readl(bar + GU_PMC_BOOT_0_OFFSET)))
 		pci_err(pdev, "gpu_unlock: ovr-race PHASE2 drop readback mismatch\n");
 	ovr_watch_log(pdev, ktime_get_ns() - start, "PHASE2 drop OVR=0",
 		      readl(bar + GU_WPR_READ_OFFSET), readl(bar + GU_WPR_WRITE_OFFSET),
@@ -221,7 +236,7 @@ static int ovr_race_run(struct pci_dev *pdev, void __iomem *bar, s64 start)
 	udelay(100);
 	if (readl(bar + GU_TPC_OVR_GPC0_OFFSET) != 1 ||
 	    readl(bar + GU_TPC_STATUS_GPC0_OFFSET) != 0 ||
-	    readl(bar + GU_PMC_BOOT_0_OFFSET) != GU_PMC_BOOT_0_AD102) {
+	    !ovr_pmc_ok(readl(bar + GU_PMC_BOOT_0_OFFSET))) {
 		pci_err(pdev, "gpu_unlock: ovr-race PHASE3 restore readback mismatch\n");
 		return -EIO;
 	}
