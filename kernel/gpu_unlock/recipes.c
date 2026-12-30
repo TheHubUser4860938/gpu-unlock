@@ -188,12 +188,15 @@ static const struct gu_reg_write tu102_selectors[] = {
 
 /* Same per-entry image as GA10x. These are the stores, in order. The FBPA
  * store is attempted by the signed chain but hardware leaves the field at its
- * pre-existing value, so it is optional for the readback gate. */
+ * pre-existing value, so it is optional for the readback gate.
+ * Also open RECONFIG_PLM so the Ada OVR TPC-race path finds the gate open
+ * after a gpu_unlock-only boot (cf. nv-uefi-unlocker issues #237/#391). */
 static const struct gu_reg_write ad102_plm[] = {
 	{ GU_WPR_CFG_PLM_OFFSET,	0xfffff0ff },
 	{ GU_FBPA_PLM_OFFSET,		0xffffffff, 0xffffff0f, true },
 	{ GU_WPR_PLM_OFFSET, 		0xffffffff },
 	{ GU_FEAT_PLM_OFFSET, 		0xffffffff },
+	{ GU_RECONFIG_PLM_OFFSET,	0xffffffff },
 };
 
 /* Only the masks needed by the GA10x compute recipe. */
